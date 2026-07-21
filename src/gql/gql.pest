@@ -1,0 +1,336 @@
+WHITESPACE     = _{ " " | "\t" | "\n" | "\r\n" }
+COMMENT        = _{ ("//" ~ (!"\n" ~ ANY)*) | ("/*" ~ (!"*/" ~ ANY)* ~ "*/") }
+ident          = @{ ASCII_ALPHA ~ (ASCII_ALPHANUMERIC | "_")* }
+parameter_name = @{ (ASCII_ALPHANUMERIC | "_")* }
+char_single    =  {
+    !("'" | "\\") ~ ANY
+  | "\\" ~ ("\"" | "\\" | "/" | "b" | "f" | "n" | "r" | "t" | "'")
+  | "\\" ~ ("u" ~ ASCII_HEX_DIGIT{4})
+}
+char_double    =  {
+    !("\"" | "\\") ~ ANY
+  | "\\" ~ ("\"" | "\\" | "/" | "b" | "f" | "n" | "r" | "t" | "'")
+  | "\\" ~ ("u" ~ ASCII_HEX_DIGIT{4})
+}
+char_tick      =  {
+    !("`" | "\\") ~ ANY
+  | "\\" ~ ("\"" | "\\" | "/" | "b" | "f" | "n" | "r" | "t" | "'")
+  | "\\" ~ ("u" ~ ASCII_HEX_DIGIT{4})
+}
+nothing_ident  = @{ "###"+ }
+
+// Query
+query = { SOI ~ statement* ~ EOI }
+
+nothing = { nothing_ident? }
+
+// fragments
+
+labels       = { ":" ~ label_expression }
+pattern      = { ident? ~ labels? ~ (map | parameter)? }
+
+path_multiset_alternation_op = { "|+|" }
+path_alternation_op          = { "|" }
+
+path_pattern_expression
+    = { path_factor ~ ((path_multiset_alternation_op | path_alternation_op) ~ path_factor | path_factor)* }
+
+path_factor = { path_primary ~ (path_quantifier_star | path_quantifier_plus | fixed_quantifier | general_quantifier)? ~ path_quantifier_question? }
+
+path_primary
+    = { element_pattern
+      | parenthesized_path_pattern_expression
+//      | simplified_path_pattern_expression
+      }
+
+element_pattern = { node_pattern | edge_pattern }
+node_pattern    = { "(" ~ element_pattern_filler ~ ")" }
+element_pattern_filler
+    = { ident? ~ is_label_expression? ~ element_pattern_predicate? }
+is_label_expression          = { is_or_colon ~ label_expression }
+is_or_colon                  = { is_kw | ":" }
+element_pattern_predicate
+    = { element_pattern_where_clause |
+    element_property_specification }
+element_pattern_where_clause = { "WHERE" ~ expression }
+element_property_specification = { "{" ~ property_key_value_pair_list ~ "}" }
+property_key_value_pair_list   = { property_key_value_pair ~ ("," ~ property_key_value_pair)* }
+property_key_value_pair        = { ident ~ ":" ~ expression }
+
+edge_pattern = { full_edge_pattern | abbreviated_edge_pattern }
+full_edge_pattern
+    = { full_edge_pointing_left
+      | full_edge_undirected
+      | full_edge_pointing_right
+      | full_edge_left_or_undirected
+      | full_edge_undirected_or_right
+      | full_edge_left_or_right
+      | full_edge_any_direction }
+
+full_edge_pointing_left          = { LEFT_ARROW_BRACKET ~ element_pattern_filler ~ RIGHT_BRACKET_MINUS }
+full_edge_undirected             = { TILDE_LEFT_BRACKET ~ element_pattern_filler ~ RIGHT_BRACKET_TILDE }
+full_edge_pointing_right         = { MINUS_LEFT_BRACKET ~ element_pattern_filler ~ BRACKET_RIGHT_ARROW }
+full_edge_left_or_undirected     = { LEFT_ARROW_TILDE_BRACKET ~ element_pattern_filler ~ RIGHT_BRACKET_TILDE }
+full_edge_undirected_or_right    = { TILDE_LEFT_BRACKET ~ element_pattern_filler ~ BRACKET_TILDE_RIGHT_ARROW }
+full_edge_left_or_right          = { LEFT_ARROW_BRACKET ~ element_pattern_filler ~ BRACKET_RIGHT_ARROW }
+full_edge_any_direction          = { MINUS_LEFT_BRACKET ~ element_pattern_filler ~ RIGHT_BRACKET_MINUS }
+
+abbreviated_edge_pattern
+    = { LEFT_ARROW | "~" | RIGHT_ARROW | LEFT_ARROW_TILDE
+      | TILDE_RIGHT_ARROW | LEFT_MINUS_RIGHT | "-" }
+
+parenthesized_path_pattern_expression
+    = { "("
+      ~ subpath_variable_declaration?
+//      ~ path_mode_prefix?
+      ~ path_pattern_expression
+//      ~ parenthesized_path_pattern_where_clause?
+      ~ ")" }
+
+subpath_variable_declaration           = { ident ~ "=" }
+//parenthesized_path_pattern_where_clause = { kw_WHERE ~ search_condition }
+
+// Path pattern prefix (ISO GQL): either a bare path mode (the restrictor, saying
+// which paths are legal) or a path search prefix (the selector, saying which of
+// the legal paths are returned) that may itself carry a path mode.
+path_pattern_prefix = { path_search_prefix | path_mode_prefix }
+path_mode_prefix    = { path_mode ~ path_or_paths? }
+path_mode           = { walk_kw | trail_kw | simple_kw | acyclic_kw }
+
+// Order matters (PEG): the SHORTEST-bearing alternatives must precede the plain
+// ALL/ANY ones, or `ALL SHORTEST` parses as `ALL` with a dangling SHORTEST.
+path_search_prefix
+    = { all_shortest_search
+      | any_shortest_search
+      | counted_shortest_search
+      | all_search
+      | any_search }
+
+all_shortest_search     = { all_kw ~ shortest_kw ~ path_mode? ~ path_or_paths? }
+any_shortest_search     = { any_kw ~ shortest_kw ~ path_mode? ~ path_or_paths? }
+counted_shortest_search = { shortest_kw ~ int ~ path_mode? ~ path_or_paths? ~ group_kw? }
+all_search              = { all_kw ~ path_mode? ~ path_or_paths? }
+any_search              = { any_kw ~ int? ~ path_mode? ~ path_or_paths? }
+
+// Noise words in the standard: `PATH`/`PATHS` carry no meaning of their own.
+path_or_paths = { paths_kw | path_kw }
+
+walk_kw     = @{ "WALK" ~ !ASCII_ALPHA }
+trail_kw    = @{ "TRAIL" ~ !ASCII_ALPHA }
+simple_kw   = @{ "SIMPLE" ~ !ASCII_ALPHA }
+acyclic_kw  = @{ "ACYCLIC" ~ !ASCII_ALPHA }
+shortest_kw = @{ "SHORTEST" ~ !ASCII_ALPHA }
+any_kw      = @{ "ANY" ~ !ASCII_ALPHA }
+all_kw      = @{ "ALL" ~ !ASCII_ALPHA }
+path_kw     = @{ "PATH" ~ !ASCII_ALPHA }
+paths_kw    = @{ "PATHS" ~ !ASCII_ALPHA }
+group_kw    = @{ ("GROUPS" | "GROUP") ~ !ASCII_ALPHA }
+
+path_quantifier_star     = { "*" }
+path_quantifier_plus     = { "+" }
+path_quantifier_question = { "?" }
+
+graph_pattern_quantifier
+    = { path_quantifier_star
+      | path_quantifier_plus
+      | fixed_quantifier
+      | general_quantifier }
+
+fixed_quantifier   = { "{" ~ int ~ "}" }
+general_quantifier = { "{" ~ lower_bound? ~ "," ~ upper_bound? ~ "}" }
+lower_bound        = { int }
+upper_bound        = { int }
+
+
+// node_or_edge_or_path_pattern = _{ edge_pattern | node_pattern | path_pattern }
+
+// Modifiers
+
+order_by_kw = @{ "ORDER" ~ WHITESPACE+ ~ "BY" ~ !ASCII_ALPHA }
+limit_kw    = @{ "LIMIT" ~ !ASCII_ALPHA }
+skip_kw     = @{ "SKIP" ~ !ASCII_ALPHA }
+is_kw       = @{ "IS" ~ !ASCII_ALPHA }
+
+limit                    = { limit_kw ~ expression }
+order_by                 = { order_by_kw ~ (order_by_desc_expression | order_by_asc_expression) ~ ("," ~ (order_by_desc_expression | order_by_asc_expression))* }
+order_by_asc_expression  = { expression ~ ("ASCENDING" | "ASC")? }
+order_by_desc_expression = { expression ~ ("DESCENDING" | "DESC") }
+skip                     = { skip_kw ~ expression }
+modifiers                = {
+    (limit ~ ((order_by ~ skip?) | (skip? ~ order_by?)))
+  | (order_by ~ ((limit ~ skip?) | (skip? ~ limit?)))
+  | (skip ~ ((order_by ~ limit?) | (limit? ~ order_by?)))
+}
+
+where_modifier = { "WHERE" ~ expression }
+
+// Statements
+statement = {
+  optional_match_statement
+  | match_statement
+  | return_statement
+  | call_statement
+  | with_statement
+  | unwind_statement
+  | set_statement
+}
+
+star = { "*" }
+
+graph_pattern            = { path_pattern ~ ("," ~ path_pattern)* ~ where_modifier? }
+path_pattern             = { path_pattern_prefix? ~ path_pattern_expression }
+match_statement          = { "MATCH" ~ graph_pattern }
+optional_match_statement = { "OPTIONAL" ~ match_statement }
+return_statement         = { "RETURN" ~ (star | named_expression) ~ ("," ~ named_expression)* ~ modifiers? }
+call_statement           = { "CALL" ~ function_name ~ "()" }
+with_statement           = { "WITH" ~ (star | named_expression) ~ ("," ~ named_expression)* ~ where_modifier? ~ modifiers? }
+unwind_statement         = { "UNWIND" ~ named_expression }
+set_statement            = { "SET" ~ set_expression ~ ("," ~ set_expression)* }
+
+// literals
+int            = @{ ("+" | "-")? ~ ('0'..'9')+ }
+octa_int       = @{ ("+" | "-")? ~ "0o" ~ ('0'..'7')+ }
+hexa_int       = @{ ("+" | "-")? ~ "0x" ~ ('0'..'9' | 'a' .. 'f' | 'A' .. 'F')+ }
+null_lit       = _{ "null" }
+true_lit       = _{ "true" }
+false_lit      = _{ "false" }
+num            = @{ (int? ~ "." ~ ASCII_DIGIT+ ~ (^"e" ~ int)?) | (int ~ ^"e" ~ int) }
+string_literal = ${ ("'" ~ inner_single ~ "'") | ("\"" ~ inner_double ~ "\"") | ("`" ~ inner_tick ~ "`") }
+inner_tick     = @{ char_tick* }
+inner_double   = @{ char_double* }
+inner_single   = @{ char_single* }
+function_name  =  { ident ~ ("." ~ ident)* }
+
+// Expression
+
+set_expression       = _{ set_eq_expression | set_add_expression | set_label_expression }
+set_eq_expression    =  { set_eq_member_access ~ "=" ~ expression }
+set_add_expression   =  { set_eq_member_access ~ "+=" ~ expression }
+remove_expression    = _{ remove_member_access | set_label_expression }
+set_label_expression =  { ident ~ (":" ~ ident)+ }
+set_eq_member_access =  { (("(" ~ ident ~ ")") | ident) ~ ("." ~ ident)* }
+remove_member_access =  { (("(" ~ ident ~ ")") | ident) ~ ("." ~ ident)+ }
+
+expression = { prefix* ~ expression_term ~ postfix* ~ (infix ~ prefix? ~ expression_term ~ postfix*)* }
+
+infix   = _{ addition | subtraction | multiplication | division | modulo | exponent | or | and | xor | equal | different | in_ | not_in | superior_equal | inferior_equal | superior | inferior }
+postfix = _{ is_null | is_not_null | member_access | range_access | range_access_to | index_access }
+prefix  = _{ negation | not }
+
+addition       = { "+" }
+subtraction    = { "-" }
+multiplication = { "*" }
+division       = { "/" }
+modulo         = { "%" }
+exponent       = { "^" }
+
+xor_kw         = @{ "XOR" ~ !ASCII_ALPHA }
+xor            =  { xor_kw }
+or_kw          = @{ "OR" ~ !ASCII_ALPHA }
+or             =  { or_kw }
+and_kw         = @{ "AND" ~ !ASCII_ALPHA }
+and            =  { and_kw }
+equal          =  { "=" }
+different      =  { "<>" }
+inferior_kw    = @{ "<" ~ (!">" | !"=") }
+inferior       =  { inferior_kw }
+superior_kw    = @{ ">" ~ !"=" }
+superior       =  { superior_kw }
+inferior_equal =  { "<=" }
+superior_equal =  { ">=" }
+not_in         =  { "NOT" ~ "IN" }
+in_            =  { "IN" }
+
+negation =  { "-" ~ !int }
+not_kw   = @{ "NOT" ~ !ASCII_ALPHA }
+not      =  { not_kw }
+
+exists_kw = @{ "EXISTS" ~ !ASCII_ALPHA }
+
+is_null         = { "IS" ~ "NULL" }
+is_not_null     = { "IS" ~ "NOT" ~ "NULL" }
+member_access   = { ("." ~ (ident | string_literal))+ }
+index_access    = { "[" ~ expression ~ "]" }
+range_access    = { "[" ~ expression ~ ".." ~ expression? ~ "]" }
+range_access_to = { "[" ~ ".." ~ expression ~ "]" }
+
+label_check_expression = { ident ~ (":" ~ ident)+ }
+
+parenthesised_expression = { "(" ~ expression ~ ")" }
+named_expression         = { (expression ~ "AS" ~ ident) | expression }
+function_call            = { function_name ~ "(" ~ (expression ~ ("," ~ expression)*)? ~ ")" }
+function_star            = { function_name ~ "(" ~ "*" ~ ")" }
+
+// Subqueries: `EXISTS { … }` / `EXISTS ( … )` and the `IN ( … )` / `IN { … }`
+// right operand. Either delimiter is accepted; the body is a statement sequence
+// or a bare graph pattern (an implicit `MATCH`).
+subquery_body     = { statement+ | graph_pattern }
+subquery          = { ("{" ~ subquery_body ~ "}") | ("(" ~ subquery_body ~ ")") }
+exists_expression = { exists_kw ~ subquery }
+
+expression_term          = { null_lit | true_lit | false_lit | num | hexa_int | octa_int | int | string_literal | exists_expression | subquery | map | list_comprehension | array | label_check_expression | parameter | parenthesised_expression | function_call | function_star | ident }
+
+parameter = { "$" ~ parameter_name }
+
+pair = { (ident | string_literal) ~ ":" ~ expression }
+
+array = {
+    "[" ~ "]"
+  | "[" ~ expression ~ ("," ~ expression)* ~ "]"
+}
+
+// List comprehension: `[ item IN source (WHERE cond)? | body ]`. Listed before
+// `array` in `expression_term` so its `ident ~ "IN"` prefix disambiguates it from
+// a plain array literal (which backtracks in on failure to match `"IN"`/`"|"`).
+list_comprehension = {
+    "[" ~ ident ~ "IN" ~ expression ~ ("WHERE" ~ expression)? ~ "|" ~ expression ~ "]"
+}
+
+map = {
+    "{" ~ "}"
+  | "{" ~ pair ~ ("," ~ pair)* ~ "}"
+}
+
+// label_expression
+
+label_expression = _{ label_inclusion }
+
+label_inclusion   = { label_alternative ~ (":" ~ label_expression)* }
+label_alternative = { label_atom ~ ("|" ~ label_expression)* }
+label_atom        = { label_group | ":"? ~ ident }
+label_group       = { "(" ~ label_expression ~ ")" }
+
+// ─────────────────────────────────────────────────────────────
+// MULTI-CHAR OPERATORS
+// ─────────────────────────────────────────────────────────────
+
+MULTISET_ALTERNATION_OPERATOR    = { "|+|" }
+BRACKET_RIGHT_ARROW              = { "]->" }
+BRACKET_TILDE_RIGHT_ARROW        = { "]~>" }
+CONCATENATION_OPERATOR           = { "||" }
+DOUBLE_COLON                     = { "::" }
+DOUBLE_DOLLAR_SIGN               = { "$$" }
+DOUBLE_PERIOD                    = { ".." }
+GREATER_THAN_OR_EQUALS_OPERATOR  = { ">=" }
+LEFT_ARROW                       = { "<-" }
+LEFT_ARROW_TILDE                 = { "<~" }
+LEFT_ARROW_BRACKET               = { "<-[" }
+LEFT_ARROW_TILDE_BRACKET         = { "<~[" }
+LEFT_MINUS_RIGHT                 = { "<->" }
+LEFT_MINUS_SLASH                 = { "<-/" }
+LEFT_TILDE_SLASH                 = { "<~/" }
+LESS_THAN_OR_EQUALS_OPERATOR     = { "<=" }
+MINUS_LEFT_BRACKET               = { "-[" }
+MINUS_SLASH                      = { "-/" }
+NOT_EQUALS_OPERATOR              = { "<>" }
+RIGHT_ARROW                      = { "->" }
+RIGHT_BRACKET_MINUS              = { "]-" }
+RIGHT_BRACKET_TILDE              = { "]~" }
+RIGHT_DOUBLE_ARROW               = { "=>" }
+SLASH_MINUS                      = { "/-" }
+SLASH_MINUS_RIGHT                = { "/->" }
+SLASH_TILDE                      = { "/~" }
+SLASH_TILDE_RIGHT                = { "/~>" }
+TILDE_LEFT_BRACKET               = { "~[" }
+TILDE_RIGHT_ARROW                = { "~>" }
+TILDE_SLASH                      = { "~/" }
